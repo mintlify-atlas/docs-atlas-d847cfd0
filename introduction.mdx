@@ -1,0 +1,77 @@
+---
+title: "What is Kured? Automated node reboots for Kubernetes"
+description: "Kured is a Kubernetes DaemonSet that automates OS-triggered node reboots with coordinated draining, locking, and uncordoning across your cluster."
+---
+
+Kured (KUbernetes REboot Daemon) is a Kubernetes DaemonSet that performs safe, automatic node reboots when the underlying OS signals that one is needed. This page explains what Kured is, why it exists, how it works, and the key features it provides.
+
+## Why Kured exists
+
+Linux package managers like `apt` signal that a reboot is required by creating a sentinel file at `/var/run/reboot-required`. Without automation, an operator must notice this file, manually cordon and drain the node, reboot it, and then uncordon it — across every node in the cluster, one at a time, without disrupting workloads.
+
+Doing this by hand is error-prone and slow. Nodes can stay unrebooted for days or weeks after security updates land, and a single mistake (rebooting without draining, or rebooting too many nodes at once) can cause availability problems.
+
+Kured automates this entire sequence safely, ensuring only one node reboots at a time and that every node is properly drained before the OS is restarted.
+
+## How Kured works
+
+Each pod in the Kured DaemonSet runs on one node and independently watches for a reboot signal. When a signal is detected, the pod follows a coordinated sequence:
+
+<Steps>
+  <Step title="Detect the reboot signal">
+    Kured watches for the presence of a sentinel file (default: `/var/run/reboot-required`) or checks the exit code of a configurable sentinel command. The check runs on a configurable period (default: every 60 minutes).
+  </Step>
+  <Step title="Check blockers">
+    Before proceeding, Kured checks whether any configured blockers are active — such as firing Prometheus alerts or pods matching a blocking selector. If a blocker is active, the reboot is deferred until the next check.
+  </Step>
+  <Step title="Acquire the distributed lock">
+    Kured uses an annotation on its own DaemonSet object in the Kubernetes API server as a distributed lock. Only one node can hold the lock at a time, ensuring cluster-wide serialization of reboots. The concurrency setting controls how many nodes may reboot simultaneously.
+  </Step>
+  <Step title="Cordon and drain the node">
+    Once the lock is acquired, Kured cordons the node to prevent new pods from being scheduled onto it, then drains existing pods off the node gracefully.
+  </Step>
+  <Step title="Reboot the OS">
+    Kured triggers the reboot using `nsenter` into the host mount namespace (requiring `hostPID: true` and a privileged security context), then executes the reboot command (default: `/bin/systemctl reboot`).
+  </Step>
+  <Step title="Uncordon and release the lock">
+    After the node comes back online, the Kured pod detects that it was holding the lock, uncordons the node to allow scheduling again, and releases the lock so another node can proceed.
+  </Step>
+</Steps>
+
+## Key features
+
+Kured provides a set of features for controlling when, how, and under what conditions reboots happen:
+
+- **Sentinel file detection** — watches for `/var/run/reboot-required` (configurable path via `--reboot-sentinel`)
+- **Sentinel command** — optionally runs a command and triggers a reboot on a zero exit code (`--reboot-sentinel-command`)
+- **Distributed lock via DaemonSet annotation** — stores the node-lock in `weave.works/kured-node-lock` on the DaemonSet, preventing concurrent reboots
+- **Configurable time windows** — restricts reboots to specific days and hours using `--reboot-days`, `--start-time`, `--end-time`, and `--time-zone`
+- **Prometheus alert blocking** — defers reboots when active alerts match a configured regexp (`--prometheus-url`, `--alert-filter-regexp`)
+- **Pod-selector blocking** — blocks reboots while pods matching a label selector are running on the node (`--blocking-pod-selector`)
+- **Notifications** — sends drain, reboot, and uncordon messages via any [shoutrrr](https://containrrr.dev/shoutrrr/)-compatible URL (`--notify-url`), including Slack
+- **Prometheus metrics** — exposes a `kured_reboot_required` gauge per node on port 8080
+- **Concurrency control** — allows more than one node to reboot in parallel when configured (`--concurrency`)
+- **Node annotations** — optionally marks nodes with `weave.works/kured-reboot-in-progress` during reboots (`--annotate-nodes`)
+- **Pre/post reboot node labels** — applies labels before cordoning and after uncordoning (`--pre-reboot-node-labels`, `--post-reboot-node-labels`)
+- **Lock TTL** — automatically expires stale locks after a configurable duration (`--lock-ttl`)
+
+## CNCF sandbox project
+
+**Kured is a [Cloud Native Computing Foundation](https://cncf.io/) Sandbox project.** It follows the [CNCF Code of Conduct](https://github.com/kubereboot/kured/blob/main/CODE_OF_CONDUCT.md) and is developed in the open at [github.com/kubereboot/kured](https://github.com/kubereboot/kured).
+
+## Where to go next
+
+<CardGroup cols={2}>
+  <Card title="Install Kured" icon="download" href="/installation">
+    Deploy Kured on your cluster using kubectl manifests or the Helm chart.
+  </Card>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Get Kured running and trigger your first coordinated reboot in under 10 minutes.
+  </Card>
+  <Card title="Configuration flags" icon="sliders" href="/configuration/flags">
+    Full reference for every command-line flag and environment variable.
+  </Card>
+  <Card title="Blocking reboots" icon="hand" href="/operations/blocking-reboots">
+    Use Prometheus alerts and pod selectors to defer reboots safely.
+  </Card>
+</CardGroup>

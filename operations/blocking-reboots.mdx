@@ -1,0 +1,117 @@
+---
+title: "Block Kured node reboots with Prometheus or pod selectors"
+description: "Prevent Kured from rebooting nodes during active Prometheus alerts or when pods matching specified label selectors are currently running on the node."
+---
+
+Kured supports two independent blocking mechanisms that can defer a pending reboot: querying Prometheus for active alerts, and checking whether specific pods are running on the node. If any active blocker reports that a reboot should be deferred, Kured skips that reboot cycle and re-evaluates on the next period tick.
+
+## Prometheus alert blocking
+
+When you pass `--prometheus-url`, Kured queries the Prometheus API for active alerts before each reboot. If any alerts are present (and not excluded by your filter), the reboot is blocked.
+
+This is useful when you want to avoid rebooting during cluster-wide incidents — for example, when `NodeNotReady` or `KubeletDown` alerts are already firing.
+
+### Filter flags
+
+| Flag | Default | Description |
+|---|---|---|
+| `--prometheus-url` | `""` | Prometheus API base URL. Blocking is disabled when empty. |
+| `--alert-filter-regexp` | `""` | Regex applied to alert names. Matching alerts are **excluded** from the block list (i.e. ignored). |
+| `--alert-filter-match-only` | `false` | Inverts the filter: only block if the regex **matches** an alert name. |
+| `--alert-firing-only` | `false` | Only consider alerts in `firing` state. Pending alerts are ignored. |
+
+### How the filter logic works
+
+By default (`--alert-filter-match-only=false`), the regex acts as an **exclusion** filter: alerts whose names match the regex are removed from the block list and will not block a reboot. This lets you suppress noisy or expected alerts like `RebootRequired`.
+
+When `--alert-filter-match-only=true`, the logic inverts: Kured only blocks if at least one alert name **matches** the regex. Alerts that do not match are ignored entirely.
+
+<Tabs>
+  <Tab title="Basic Prometheus blocking">
+    Block reboots whenever any Prometheus alert is active, except alerts named `RebootRequired`:
+
+    ```yaml
+    command:
+      - /usr/bin/kured
+      - --reboot-sentinel=/sentinel/reboot-required
+      - --prometheus-url=http://prometheus.monitoring.svc.cluster.local
+      - --alert-filter-regexp=^RebootRequired$
+    ```
+  </Tab>
+  <Tab title="Firing alerts only">
+    Ignore pending alerts and only block on alerts that are actively firing:
+
+    ```yaml
+    command:
+      - /usr/bin/kured
+      - --reboot-sentinel=/sentinel/reboot-required
+      - --prometheus-url=http://prometheus.monitoring.svc.cluster.local
+      - --alert-filter-regexp=^RebootRequired$
+      - --alert-firing-only=true
+    ```
+  </Tab>
+  <Tab title="Block only on matching alerts">
+    Only block reboots when a specific alert (e.g. `ClusterDegraded`) is firing. All other alerts are ignored:
+
+    ```yaml
+    command:
+      - /usr/bin/kured
+      - --reboot-sentinel=/sentinel/reboot-required
+      - --prometheus-url=http://prometheus.monitoring.svc.cluster.local
+      - --alert-filter-regexp=^ClusterDegraded$
+      - --alert-filter-match-only=true
+      - --alert-firing-only=true
+    ```
+  </Tab>
+</Tabs>
+
+## Pod selector blocking
+
+The `--blocking-pod-selector` flag tells Kured to check whether any pod matching a given label selector is currently running on the node. If matching pods are found, the reboot is deferred.
+
+You can pass the flag multiple times. Each flag value is a separate selector, and the node is blocked if **any** selector matches running pods on that node.
+
+Kured only considers pods in phases other than `Succeeded`, `Failed`, or `Unknown` — so completed batch jobs do not block reboots.
+
+<Tabs>
+  <Tab title="Single selector">
+    Block reboots while pods with `runtime=long` are running on the node:
+
+    ```yaml
+    command:
+      - /usr/bin/kured
+      - --reboot-sentinel=/sentinel/reboot-required
+      - --blocking-pod-selector=runtime=long
+    ```
+  </Tab>
+  <Tab title="Multiple selectors">
+    Block reboots while pods matching **either** selector are present. Each `--blocking-pod-selector` flag is evaluated independently:
+
+    ```yaml
+    command:
+      - /usr/bin/kured
+      - --reboot-sentinel=/sentinel/reboot-required
+      - --blocking-pod-selector=runtime=long,cost=expensive
+      - --blocking-pod-selector=name=temperamental
+    ```
+
+    In this example, the node is blocked if any pod has both `runtime=long` **and** `cost=expensive` labels, or if any pod has `name=temperamental`.
+  </Tab>
+  <Tab title="Combined with Prometheus">
+    Use both blockers together. Kured defers the reboot if either condition is met:
+
+    ```yaml
+    command:
+      - /usr/bin/kured
+      - --reboot-sentinel=/sentinel/reboot-required
+      - --prometheus-url=http://prometheus.monitoring.svc.cluster.local
+      - --alert-filter-regexp=^RebootRequired$
+      - --blocking-pod-selector=runtime=long,cost=expensive
+      - --blocking-pod-selector=name=temperamental
+    ```
+  </Tab>
+</Tabs>
+
+<Note>
+  Blockers are evaluated on every period tick (default: every 60 minutes). If **any** blocker returns blocked, the reboot is skipped for that cycle. Kured re-evaluates all blockers on the next tick — there is no manual intervention needed once the blocking condition clears.
+</Note>

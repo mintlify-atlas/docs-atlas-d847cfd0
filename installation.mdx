@@ -1,0 +1,181 @@
+---
+title: "Deploy Kured on your Kubernetes cluster with kubectl or Helm"
+description: "Install Kured as a DaemonSet using release manifests or the official Helm chart. Covers prerequisites, RBAC resources, and Kubernetes version compatibility."
+---
+
+This page covers how to install Kured on your Kubernetes cluster. You can use the pre-built release manifests with `kubectl` or the official Helm chart. Both methods deploy Kured into the `kube-system` namespace as a DaemonSet that runs on every node.
+
+## Prerequisites
+
+Before you install Kured, make sure you have:
+
+- `kubectl` configured with access to your cluster
+- `cluster-admin` privileges, or permission to create `ClusterRole`, `ClusterRoleBinding`, `Role`, `RoleBinding`, and `DaemonSet` resources in `kube-system`
+
+## Installation
+
+<Tabs>
+  <Tab title="kubectl">
+    The kubectl installation applies two manifests: an RBAC manifest that grants Kured the permissions it needs, and a DaemonSet manifest that runs the Kured pods.
+
+    <Steps>
+      <Step title="Set your target version">
+        Choose a Kured release version. You can find all available releases at [github.com/kubereboot/kured/releases](https://github.com/kubereboot/kured/releases).
+
+        ```bash
+        export KURED_VERSION=1.21.0
+        ```
+      </Step>
+      <Step title="Apply the combined manifest">
+        Each release ships a combined YAML file that includes both the RBAC resources and the DaemonSet. Apply it directly from the GitHub release:
+
+        ```bash
+        kubectl apply -f "https://github.com/kubereboot/kured/releases/download/${KURED_VERSION}/kured-${KURED_VERSION}-combined.yaml"
+        ```
+      </Step>
+      <Step title="Verify the DaemonSet is running">
+        Check that a Kured pod has been scheduled on every node:
+
+        ```bash
+        kubectl get daemonset kured -n kube-system
+        ```
+
+        You should see one pod per node in the `DESIRED`, `CURRENT`, and `READY` columns.
+      </Step>
+    </Steps>
+  </Tab>
+  <Tab title="Helm">
+    The official Helm chart is maintained in the [kubereboot/charts](https://github.com/kubereboot/charts) repository and published at `https://kubereboot.github.io/charts`.
+
+    <Steps>
+      <Step title="Add the Helm repository">
+        ```bash
+        helm repo add kubereboot https://kubereboot.github.io/charts
+        helm repo update
+        ```
+      </Step>
+      <Step title="Install the chart">
+        ```bash
+        helm install kured kubereboot/kured \
+          --namespace kube-system
+        ```
+
+        To customize the installation, pass values with `--set` or a values file:
+
+        ```bash
+        helm install kured kubereboot/kured \
+          --namespace kube-system \
+          --set configuration.period=1h \
+          --set configuration.rebootDays="{mon,tue,wed,thu,fri}"
+        ```
+      </Step>
+      <Step title="Verify the DaemonSet is running">
+        ```bash
+        kubectl get daemonset kured -n kube-system
+        ```
+      </Step>
+    </Steps>
+  </Tab>
+</Tabs>
+
+## RBAC resources
+
+Kured requires the following RBAC resources to operate. These are included in the combined manifest and the Helm chart automatically. The table below describes each resource and its purpose.
+
+| Resource | Scope | Purpose |
+|---|---|---|
+| `ClusterRole` kured | Cluster | Read node spec, patch nodes, list/get/delete pods, get DaemonSets, create pod evictions |
+| `ClusterRoleBinding` kured | Cluster | Binds the ClusterRole to the `kured` ServiceAccount in `kube-system` |
+| `Role` kured | `kube-system` | Allows Kured to update its own DaemonSet (for acquiring and releasing the node lock) |
+| `RoleBinding` kured | `kube-system` | Binds the Role to the `kured` ServiceAccount |
+
+The full RBAC manifest is shown below for reference:
+
+```yaml
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kured
+rules:
+- apiGroups: [""]
+  resources: ["nodes"]
+  verbs:     ["get", "patch"]
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs:     ["list","delete","get"]
+- apiGroups: ["apps"]
+  resources: ["daemonsets"]
+  verbs:     ["get"]
+- apiGroups: [""]
+  resources: ["pods/eviction"]
+  verbs:     ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kured
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kured
+subjects:
+- kind: ServiceAccount
+  name: kured
+  namespace: kube-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  namespace: kube-system
+  name: kured
+rules:
+- apiGroups:     ["apps"]
+  resources:     ["daemonsets"]
+  resourceNames: ["kured"]
+  verbs:         ["update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  namespace: kube-system
+  name: kured
+subjects:
+- kind: ServiceAccount
+  namespace: kube-system
+  name: kured
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: kured
+```
+
+## DaemonSet configuration
+
+The Kured DaemonSet runs in the `kube-system` namespace with the following notable settings:
+
+- **Container image**: `ghcr.io/kubereboot/kured:VERSION`
+- **`hostPID: true`**: required so Kured can enter the host mount namespace via `nsenter /proc/1/ns/mnt` to trigger the OS reboot
+- **`KURED_NODE_ID` environment variable**: passed down from `spec.nodeName` via a `fieldRef` so each pod knows which node it is managing
+
+```yaml
+env:
+  - name: KURED_NODE_ID
+    valueFrom:
+      fieldRef:
+        fieldPath: spec.nodeName
+```
+
+<Warning>
+  The Kured container requires `privileged: true` in its security context. This is necessary for `nsenter` to enter `/proc/1/ns/mnt` and execute the host reboot command. Without this, the reboot command cannot leave the container's namespace and will fail silently.
+</Warning>
+
+The DaemonSet also includes tolerations for `node-role.kubernetes.io/control-plane` and `node-role.kubernetes.io/master` so that Kured runs on control-plane nodes as well as worker nodes.
+
+## Kubernetes version compatibility
+
+Kured guarantees support for the **previous, current, and next minor version** of Kubernetes, based on the `client-go` and `kubectl` dependencies in use at the time of each release. Check the release notes for the specific Kubernetes versions tested against a given Kured release.
+
+<Note>
+  At each new Kubernetes major release, the Kured team updates dependencies and verifies RBAC and drain behavior. See the [CONTRIBUTING.md](https://github.com/kubereboot/kured/blob/main/CONTRIBUTING.md) for details on how the support matrix is maintained.
+</Note>

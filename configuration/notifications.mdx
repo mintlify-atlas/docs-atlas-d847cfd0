@@ -1,0 +1,141 @@
+---
+title: "Send Kured reboot notifications via Slack or webhooks"
+description: "Configure Kured's --notify-url flag to send drain, reboot, and uncordon alerts using any shoutrrr-compatible service including Slack, Discord, and Teams."
+---
+
+Kured can send notifications at three points during the reboot cycle: when it drains a node, when it triggers the reboot, and when it uncordons the node afterward. Notifications are sent via [shoutrrr](https://containrrr.dev/shoutrrr/), a library that supports a wide range of services including Slack, Discord, Microsoft Teams, PagerDuty, and generic webhooks.
+
+## Primary flag: `--notify-url`
+
+Set `--notify-url` to a shoutrrr-compatible URL to enable notifications. The URL format encodes the service type and credentials:
+
+```
+<scheme>://<credentials>@<target>
+```
+
+For example, a Slack notification URL looks like:
+
+```
+slack://TOKEN@CHANNEL
+```
+
+Refer to the [shoutrrr documentation](https://containrrr.dev/shoutrrr/) for the URL format for each supported service.
+
+## Deprecated Slack flags
+
+The flags `--slack-hook-url`, `--slack-username`, and `--slack-channel` are deprecated. Use `--notify-url` instead with the shoutrrr Slack URL format.
+
+If you are migrating from a Slack incoming webhook URL, Kured can convert it automatically at startup. A webhook URL like:
+
+```
+https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX
+```
+
+becomes the following shoutrrr URL:
+
+```
+slack://T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX
+```
+
+Kured performs this conversion internally when `--slack-hook-url` is set, but you should migrate to `--notify-url` to avoid the deprecation warning.
+
+<Warning>
+  If you set both `--notify-url` and `--slack-hook-url`, Kured will log a warning and use only `--notify-url`. The `--slack-hook-url` value will be ignored.
+</Warning>
+
+## Message templates
+
+Kured uses Go `fmt.Sprintf`-style templates for notification messages. `%s` in each template is replaced with the node name.
+
+<ParamField path="--message-template-drain" type="string" default="Draining node %s">
+  Message sent when Kured begins draining a node before rebooting.
+</ParamField>
+
+<ParamField path="--message-template-reboot" type="string" default="Rebooting node %s">
+  Message sent when Kured triggers the reboot command.
+</ParamField>
+
+<ParamField path="--message-template-uncordon" type="string" default="Node %s rebooted &amp; uncordoned successfully!">
+  Message sent after the node comes back online and is uncordoned.
+</ParamField>
+
+## Configuration examples
+
+<Tabs>
+  <Tab title="Slack via shoutrrr">
+    Pass a shoutrrr Slack URL using the token and channel from your Slack app:
+
+    ```yaml
+    command:
+      - /usr/bin/kured
+      - --reboot-sentinel=/sentinel/reboot-required
+      - --notify-url=slack://xoxb-TOKEN@C0CHANNELID
+    ```
+
+    To find the correct format for your Slack app token, see the [shoutrrr Slack documentation](https://containrrr.dev/shoutrrr/services/slack/).
+  </Tab>
+  <Tab title="Migrating from --slack-hook-url">
+    If you previously used `--slack-hook-url`, convert the webhook URL to a shoutrrr URL:
+
+    Old configuration:
+
+    ```yaml
+    command:
+      - /usr/bin/kured
+      - --slack-hook-url=https://hooks.slack.com/services/T00000000/B00000000/XXXX
+      - --slack-username=kured
+      - --slack-channel=alerts
+    ```
+
+    New configuration using `--notify-url`:
+
+    ```yaml
+    command:
+      - /usr/bin/kured
+      - --notify-url=slack://T00000000/B00000000/XXXX
+    ```
+  </Tab>
+  <Tab title="Discord">
+    Use the shoutrrr Discord URL format:
+
+    ```yaml
+    command:
+      - /usr/bin/kured
+      - --reboot-sentinel=/sentinel/reboot-required
+      - --notify-url=discord://TOKEN@WEBHOOK_ID
+    ```
+
+    See the [shoutrrr Discord documentation](https://containrrr.dev/shoutrrr/services/discord/) for details on obtaining the token and webhook ID.
+  </Tab>
+  <Tab title="Custom message templates">
+    Override the default message text for each event:
+
+    ```yaml
+    command:
+      - /usr/bin/kured
+      - --reboot-sentinel=/sentinel/reboot-required
+      - --notify-url=slack://TOKEN@CHANNEL
+      - --message-template-drain=Starting drain on node %s
+      - --message-template-reboot=Rebooting node %s — expect brief unavailability
+      - --message-template-uncordon=Node %s is back online
+    ```
+  </Tab>
+</Tabs>
+
+## All notification flags
+
+<ParamField path="--notify-url" type="string" default="">
+  Shoutrrr-compatible notification URL. Supports any service listed at [containrrr.dev/shoutrrr](https://containrrr.dev/shoutrrr/).
+</ParamField>
+
+<ParamField path="--slack-hook-url" type="string" default="" deprecated>
+  Slack incoming webhook URL. Deprecated — use `--notify-url` instead.
+</ParamField>
+
+<ParamField path="--slack-username" type="string" default="kured" deprecated>
+  Slack display name for notifications sent via `--slack-hook-url`. Deprecated.
+</ParamField>
+
+<ParamField path="--slack-channel" type="string" default="" deprecated>
+  Slack channel for notifications sent via `--slack-hook-url`. Deprecated.
+</ParamField>

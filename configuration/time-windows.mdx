@@ -1,0 +1,76 @@
+---
+title: "Restrict Kured reboots to a maintenance time window"
+description: "Use --reboot-days, --start-time, --end-time, and --time-zone to limit Kured node reboots to specific days and time-of-day windows with IANA timezone support."
+---
+
+Time windows let you restrict when Kured is allowed to reboot nodes. By default, Kured may reboot any day of the week at any time. Configuring a time window ensures reboots only happen during your maintenance window — for example, on weeknights between 22:00 and 06:00.
+
+If the current time is outside the configured window when Kured polls, it skips the reboot for that cycle and checks again after `--period`. Kured evaluates the window against the wall-clock time in the configured timezone, so the window boundaries behave predictably across DST transitions when an IANA timezone is used.
+
+## Flags
+
+<ParamField path="--reboot-days" type="string[]" default="su,mo,tu,we,th,fr,sa">
+  Comma-separated list of days on which reboots are permitted. Accepts two-letter abbreviations (`su`, `mo`, `tu`, `we`, `th`, `fr`, `sa`), three-letter abbreviations (`sun`, `mon`, `tue`, `wed`, `thu`, `fri`, `sat`), full names (`sunday`, `monday`, …), or numeric values where `0` = Sunday and `6` = Saturday.
+</ParamField>
+
+<ParamField path="--start-time" type="string" default="0:00">
+  Earliest time of day at which a reboot may begin. Accepted formats: `15:04`, `15:04:05`, `03:04pm`, `15`, `03pm`, `3pm`.
+</ParamField>
+
+<ParamField path="--end-time" type="string" default="23:59:59">
+  Latest time of day at which a reboot may begin. Accepts the same formats as `--start-time`.
+</ParamField>
+
+<ParamField path="--time-zone" type="string" default="UTC">
+  IANA timezone name used to interpret `--start-time` and `--end-time`. Examples: `UTC`, `America/New_York`, `Europe/London`, `Asia/Tokyo`.
+</ParamField>
+
+## Overnight windows
+
+When `--start-time` is later than `--end-time`, Kured treats the window as spanning midnight. For example, `--start-time=22:00 --end-time=06:00` means reboots are allowed from 22:00 on a permitted day through 06:00 the following morning. Kured's time window logic handles this wrapping automatically.
+
+## Examples
+
+<CodeGroup>
+
+```yaml weeknights only
+command:
+  - /usr/bin/kured
+  - --reboot-sentinel=/sentinel/reboot-required
+  - --reboot-days=mon,tue,wed,thu,fri
+  - --start-time=22:00
+  - --end-time=06:00
+  - --time-zone=UTC
+```
+
+```yaml weekend maintenance window
+command:
+  - /usr/bin/kured
+  - --reboot-sentinel=/sentinel/reboot-required
+  - --reboot-days=sat,sun
+  - --start-time=2:00
+  - --end-time=8:00
+  - --time-zone=America/New_York
+```
+
+```yaml business-hours exclusion (US Eastern)
+command:
+  - /usr/bin/kured
+  - --reboot-sentinel=/sentinel/reboot-required
+  - --reboot-days=mon,tue,wed,thu,fri
+  - --start-time=18:00
+  - --end-time=23:59:59
+  - --time-zone=America/Chicago
+```
+
+</CodeGroup>
+
+<Warning>
+  If the time window is too narrow or `--period` is longer than the window, reboots may be delayed indefinitely. Make sure the window duration is at least as long as `--period` so Kured has the opportunity to check while the window is open.
+</Warning>
+
+## Interaction with `--period`
+
+`--period` controls how often Kured checks the sentinel. A reboot can only happen when both conditions are met simultaneously: the sentinel signals a reboot is needed **and** the current time falls within the configured window. If Kured's check fires outside the window, it will wait until the next poll cycle to check again.
+
+For example, with `--period=1h` and a one-hour maintenance window, Kured may not fire within the window at all unless the check happens to land inside it. Use a shorter `--period` (such as `5m`) when the window is narrow to increase the chance of catching it.

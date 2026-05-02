@@ -1,0 +1,118 @@
+---
+title: "Set up a Kured development environment and contribute"
+description: "Install prerequisites, configure git for DCO sign-off, and understand the Kured repository structure before opening your first pull request."
+---
+
+Kured welcomes contributions of all kinds — whether you're helping on Slack, triaging issues, writing code, or improving tests. This page walks you through setting up a local development environment and explains the conventions the project follows.
+
+## Prerequisites
+
+Before you clone the repository, make sure the following tools are installed on your system:
+
+| Tool | Notes |
+|------|-------|
+| `make` | Drives all build and test workflows |
+| `sed`, `find`, `bash` | Required by Makefile scripts |
+| `docker` (with buildx) | Required to build container images |
+| `go` | See `go.mod` for the required version (currently `1.25`) |
+| `mise` | Manages pinned developer tool versions. See the [mise installation guide](https://mise.jdx.dev/installing-mise.html). |
+
+## Set up your environment
+
+<Steps>
+  <Step title="Fork and clone the repository">
+    Fork [github.com/kubereboot/kured](https://github.com/kubereboot/kured) on GitHub, then clone your fork:
+
+    ```bash
+    git clone https://github.com/<your-username>/kured.git
+    cd kured
+    ```
+  </Step>
+
+  <Step title="Install developer tools">
+    Run `make install-tools` once after cloning. This uses `mise` to install the pinned versions of all developer tools declared in [`.mise/config.toml`](https://github.com/kubereboot/kured/blob/main/.mise/config.toml):
+
+    ```bash
+    make install-tools
+    ```
+
+    The following tools are installed:
+
+    | Tool | Version |
+    |------|---------|
+    | `goreleaser` | 1.24.0 |
+    | `golangci-lint` | 2.7.2 |
+    | `kind` | 0.31.0 |
+    | `kubectl` | 1.35.0 |
+    | `shellcheck` | 0.11.0 |
+    | `cosign` | 2.2.3 |
+    | `syft` | 1.0.1 |
+  </Step>
+
+  <Step title="Configure git for DCO sign-off">
+    Every commit must carry a Developer Certificate of Origin (DCO) sign-off. Make sure your `user.name` and `user.email` are set in your git config, then use the `-s` flag on every commit:
+
+    ```bash
+    git commit -s -m "your commit message"
+    ```
+
+    This appends a `Signed-off-by` trailer to the commit:
+
+    ```
+    Signed-off-by: Jane Doe <jane.doe@example.com>
+    ```
+
+    The sign-off must use your real name. Anonymous contributions are not accepted. The full DCO text is in the [`DCO`](https://github.com/kubereboot/kured/blob/main/DCO) file in the repository root.
+  </Step>
+
+  <Step title="Open a pull request">
+    Push your branch to your fork and open a pull request against `kubereboot/kured`. CI runs lint, unit tests, and end-to-end tests automatically on every PR.
+  </Step>
+</Steps>
+
+## Repository structure
+
+The main code lives in the `cmd/` and `pkg/` directories.
+
+| Path | Description |
+|------|-------------|
+| `cmd/kured/` | Binary entry point — flags, signal handling, main loop |
+| `pkg/blockers/` | Logic for pod-based reboot blockers |
+| `pkg/checkers/` | Sentinel file and custom command checkers |
+| `pkg/daemonsetlock/` | Distributed lock implemented via a DaemonSet annotation |
+| `pkg/delaytick/` | Ticker with configurable delay |
+| `pkg/reboot/` | Reboot command execution and signal dispatch |
+| `pkg/taints/` | Node taint management during drain/reboot |
+| `pkg/timewindow/` | Time-window parsing and evaluation |
+| `internal/` | Internal helpers (input validators) |
+| `tests/` | End-to-end tests using kind |
+| `kured-ds.yaml` | DaemonSet deployment manifest |
+| `kured-rbac.yaml` | RBAC manifest |
+
+## Kubereboot repositories
+
+All Kured repositories are hosted under [github.com/kubereboot](https://github.com/kubereboot):
+
+| Repository | Contents |
+|------------|----------|
+| [kubereboot/kured](https://github.com/kubereboot/kured) | Main operator code |
+| [kubereboot/charts](https://github.com/kubereboot/charts) | Helm chart |
+| [kubereboot/website](https://github.com/kubereboot/website) | Documentation site |
+
+All repositories use GitHub Actions for CI. If you introduce a user-facing change (such as a new flag), you need both a PR against `kubereboot/kured` and a separate PR against `kubereboot/charts`.
+
+## Introducing new features
+
+When you introduce a new feature, the team expects thorough testing and, where possible, new test coverage included in the same PR.
+
+If your change adds or modifies a Kured flag, expose it in `kured-ds.yaml` as a comment. Release manifests and the Helm chart are the stable interfaces — new flags only reach users at the next release.
+
+For Helm chart changes, bump `Chart.yaml` according to semver. New features require a minor version bump to `appVersion` (for example, `1.6.x` → `1.7.0`).
+
+## Community
+
+- **Slack**: Join [#kured](https://kubernetes.slack.com/archives/C735MV35K) in the CNCF Slack workspace for questions and discussion.
+- **Monthly meetings**: Public developer meetings on the first Wednesday of every month at 16:00 UTC. Agenda and video links are in the [meeting notes document](https://docs.google.com/document/d/1AWT8YDdqZY-Se6Y1oAlwtujWLVpNVK2M_F_Vfqw06aI/edit).
+- **Issues**: Browse or file issues at [github.com/kubereboot/kured/issues](https://github.com/kubereboot/kured/issues).
+
+Kured follows the [CNCF Code of Conduct](https://github.com/kubereboot/kured/blob/main/CODE_OF_CONDUCT.md). Violations are handled by maintainers per the process described in [`GOVERNANCE.md`](https://github.com/kubereboot/kured/blob/main/GOVERNANCE.md).

@@ -1,0 +1,224 @@
+---
+title: "Kured CLI flags and environment variables reference"
+description: "Complete reference for all Kured command-line flags and KURED_* environment variables, organized by category with types, defaults, and usage notes."
+---
+
+Every Kured flag can be supplied either as a command-line argument to the `kured` binary or as an environment variable. The environment variable name is derived by uppercasing the flag name, replacing hyphens with underscores, and prepending `KURED_`. For example, `--period=1h` becomes `KURED_PERIOD=1h` and `--reboot-sentinel` becomes `KURED_REBOOT_SENTINEL`.
+
+One exception: `--node-id` should always be set via the `KURED_NODE_ID` environment variable, populated from `spec.nodeName` in the pod spec so each DaemonSet pod knows which node it is running on.
+
+<AccordionGroup>
+
+  <Accordion title="Reboot detection">
+
+    <ParamField path="--reboot-sentinel" type="string" default="/var/run/reboot-required">
+      Path to the sentinel file whose existence triggers a reboot. In the default DaemonSet manifest, the host path `/var/run` is mounted at `/sentinel` inside the container, so this flag is set to `/sentinel/reboot-required`.
+    </ParamField>
+
+    <ParamField path="--reboot-sentinel-command" type="string" default="">
+      Command to run to determine whether a reboot is required. A zero exit code means a reboot is needed; any non-zero exit code means no reboot is required. When set, Kured uses this command instead of watching the sentinel file.
+    </ParamField>
+
+    <ParamField path="--period" type="duration" default="1h">
+      How often Kured checks the sentinel file or runs the sentinel command. Accepts Go duration strings such as `60s`, `5m`, or `1h`.
+    </ParamField>
+
+    <ParamField path="--force-reboot" type="boolean" default="false">
+      Force the reboot even if the drain fails or times out. Use with caution — workloads may not be cleanly evicted before the node restarts.
+    </ParamField>
+
+  </Accordion>
+
+  <Accordion title="Reboot execution">
+
+    <ParamField path="--reboot-command" type="string" default="/bin/systemctl reboot">
+      Command to run when a reboot is required. Only used when `--reboot-method=command`.
+    </ParamField>
+
+    <ParamField path="--reboot-method" type="string" default="command">
+      Method to use for triggering a reboot. Accepted values: `command` (executes `--reboot-command` via nsenter) or `signal` (sends `--reboot-signal` to PID 1).
+    </ParamField>
+
+    <ParamField path="--reboot-signal" type="integer" default="39">
+      Signal number to send to PID 1 when `--reboot-method=signal`. Defaults to `SIGRTMIN+5` (signal 39). Only used when `--reboot-method=signal`.
+    </ParamField>
+
+    <ParamField path="--reboot-delay" type="duration" default="0">
+      Delay the reboot by this duration after draining. Default is `0` (disabled). Useful for giving monitoring systems time to register the node as draining.
+    </ParamField>
+
+  </Accordion>
+
+  <Accordion title="Drain behavior">
+
+    <ParamField path="--drain-grace-period" type="integer" default="-1">
+      Time in seconds given to each pod to terminate gracefully. When negative (the default), the grace period specified in each pod's spec is used.
+    </ParamField>
+
+    <ParamField path="--drain-timeout" type="duration" default="0">
+      Maximum time to wait for the drain to complete before aborting. Default is `0` (infinite — wait indefinitely).
+    </ParamField>
+
+    <ParamField path="--drain-delay" type="duration" default="0">
+      Delay the drain by this duration after acquiring the lock. Default is `0` (disabled).
+    </ParamField>
+
+    <ParamField path="--drain-pod-selector" type="string" default="">
+      Label selector to restrict which pods are drained. When empty (the default), all pods are drained.
+    </ParamField>
+
+    <ParamField path="--skip-wait-for-delete-timeout" type="integer" default="0">
+      When greater than zero, skip waiting for pods whose deletion timestamp is older than this many seconds while draining.
+    </ParamField>
+
+  </Accordion>
+
+  <Accordion title="Schedule">
+
+    <ParamField path="--reboot-days" type="string[]" default="su,mo,tu,we,th,fr,sa">
+      Comma-separated list of days on which reboots are allowed. Accepts two-letter (`su`, `mo`, `tu`, `we`, `th`, `fr`, `sa`), three-letter (`sun`, `mon`, …), full names (`sunday`, `monday`, …), or numeric values (`0`–`6`, Sunday = 0).
+    </ParamField>
+
+    <ParamField path="--start-time" type="string" default="0:00">
+      Reboots are only allowed at or after this time of day. Accepts formats: `15:04`, `15:04:05`, `03:04pm`, `15`, `03pm`, `3pm`.
+    </ParamField>
+
+    <ParamField path="--end-time" type="string" default="23:59:59">
+      Reboots are only allowed before or at this time of day. Accepts the same formats as `--start-time`.
+    </ParamField>
+
+    <ParamField path="--time-zone" type="string" default="UTC">
+      IANA timezone name used to interpret `--start-time` and `--end-time`. Examples: `America/New_York`, `Europe/London`, `Asia/Tokyo`.
+    </ParamField>
+
+  </Accordion>
+
+  <Accordion title="Locking">
+
+    <ParamField path="--lock-annotation" type="string" default="weave.works/kured-node-lock">
+      Annotation key on the DaemonSet object used to record which node holds the reboot lock.
+    </ParamField>
+
+    <ParamField path="--lock-ttl" type="duration" default="0">
+      Automatically expire the lock annotation after this duration. Default is `0` (disabled — lock persists until explicitly released).
+    </ParamField>
+
+    <ParamField path="--lock-release-delay" type="duration" default="0">
+      Delay releasing the lock by this duration after rebooting. Default is `0` (disabled — lock is released immediately).
+    </ParamField>
+
+    <ParamField path="--ds-namespace" type="string" default="kube-system">
+      Kubernetes namespace containing the DaemonSet on which the lock annotation is placed.
+    </ParamField>
+
+    <ParamField path="--ds-name" type="string" default="kured">
+      Name of the DaemonSet on which the lock annotation is placed. Must match the actual DaemonSet name.
+    </ParamField>
+
+    <ParamField path="--concurrency" type="integer" default="1">
+      Number of nodes that may reboot concurrently. Defaults to `1` (one node at a time).
+    </ParamField>
+
+  </Accordion>
+
+  <Accordion title="Blocking">
+
+    <ParamField path="--prometheus-url" type="string" default="">
+      URL of a Prometheus instance to query for active alerts. When set, Kured will not reboot a node if any unfiltered alerts are firing.
+    </ParamField>
+
+    <ParamField path="--alert-filter-regexp" type="regexp" default="">
+      Regular expression matching alert names that should be ignored when checking Prometheus for active alerts.
+    </ParamField>
+
+    <ParamField path="--alert-filter-match-only" type="boolean" default="false">
+      When `true`, only block reboots if the `--alert-filter-regexp` matches at least one active alert (inverts the filter logic).
+    </ParamField>
+
+    <ParamField path="--alert-firing-only" type="boolean" default="false">
+      When `true`, only consider alerts in the `firing` state (not `pending`) when checking Prometheus.
+    </ParamField>
+
+    <ParamField path="--blocking-pod-selector" type="string[]" default="">
+      Label selector identifying pods whose presence on the node should prevent a reboot. Can be specified multiple times for multiple selectors.
+    </ParamField>
+
+  </Accordion>
+
+  <Accordion title="Notifications">
+
+    <ParamField path="--notify-url" type="string" default="">
+      Shoutrrr-compatible notification URL. Accepts any service supported by [shoutrrr](https://containrrr.dev/shoutrrr/), for example `slack://TOKEN@CHANNEL`. Cannot be used alongside `--slack-hook-url`.
+    </ParamField>
+
+    <ParamField path="--slack-hook-url" type="string" default="" deprecated>
+      Slack incoming webhook URL for notifications. Deprecated — use `--notify-url` instead.
+    </ParamField>
+
+    <ParamField path="--slack-username" type="string" default="kured">
+      Slack username for notifications sent via `--slack-hook-url`. Deprecated along with that flag.
+    </ParamField>
+
+    <ParamField path="--slack-channel" type="string" default="">
+      Slack channel for notifications sent via `--slack-hook-url`. Deprecated along with that flag.
+    </ParamField>
+
+    <ParamField path="--message-template-drain" type="string" default="Draining node %s">
+      Go `fmt.Sprintf` template for the drain notification message. `%s` is replaced with the node name.
+    </ParamField>
+
+    <ParamField path="--message-template-reboot" type="string" default="Rebooting node %s">
+      Go `fmt.Sprintf` template for the reboot notification message. `%s` is replaced with the node name.
+    </ParamField>
+
+    <ParamField path="--message-template-uncordon" type="string" default="Node %s rebooted &amp; uncordoned successfully!">
+      Go `fmt.Sprintf` template for the uncordon notification message. `%s` is replaced with the node name.
+    </ParamField>
+
+  </Accordion>
+
+  <Accordion title="Node management">
+
+    <ParamField path="--prefer-no-schedule-taint" type="string" default="">
+      Name of a `PreferNoSchedule` taint to apply to a node while a reboot is pending, discouraging the scheduler from placing new pods there. Disabled by default. Example value: `weave.works/kured-node-reboot`.
+    </ParamField>
+
+    <ParamField path="--annotate-nodes" type="boolean" default="false">
+      When `true`, Kured adds the annotations `weave.works/kured-reboot-in-progress` and `weave.works/kured-most-recent-reboot-needed` to nodes during reboot operations.
+    </ParamField>
+
+    <ParamField path="--pre-reboot-node-labels" type="string[]" default="">
+      Labels to add to a node before cordoning. Must use `key=value` format. Keys must match those in `--post-reboot-node-labels`.
+    </ParamField>
+
+    <ParamField path="--post-reboot-node-labels" type="string[]" default="">
+      Labels to add to a node after uncordoning. Must use `key=value` format. Keys must match those in `--pre-reboot-node-labels`.
+    </ParamField>
+
+  </Accordion>
+
+  <Accordion title="Observability">
+
+    <ParamField path="--metrics-host" type="string" default="">
+      Host address on which the Prometheus metrics HTTP server listens. Empty string binds to all interfaces.
+    </ParamField>
+
+    <ParamField path="--metrics-port" type="integer" default="8080">
+      Port number on which the Prometheus metrics HTTP server listens.
+    </ParamField>
+
+    <ParamField path="--log-format" type="string" default="text">
+      Log output format. Accepted values: `text`, `json`.
+    </ParamField>
+
+  </Accordion>
+
+  <Accordion title="Identity">
+
+    <ParamField path="--node-id" type="string" default="">
+      Name of the Kubernetes node this Kured instance is running on. This flag should always be set via the `KURED_NODE_ID` environment variable, which is populated from `spec.nodeName` in the DaemonSet pod spec. Kured will not start if this value is empty.
+    </ParamField>
+
+  </Accordion>
+
+</AccordionGroup>

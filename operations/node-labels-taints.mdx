@@ -1,0 +1,106 @@
+---
+title: "Manage Kubernetes node labels and taints during reboots"
+description: "Use Kured's label and taint flags to mark nodes during reboot lifecycle phases and influence pod scheduling during pending reboots."
+---
+
+Kured can apply node labels, annotations, and taints at specific points in the reboot lifecycle. These are all optional — Kured works correctly without any of them. They become useful when you want to integrate Kured's reboot state with other cluster tooling, influence pod scheduling for nodes waiting to reboot, or make maintenance windows visible to external systems.
+
+## PreferNoSchedule taint
+
+The `--prefer-no-schedule-taint` flag specifies a taint name that Kured applies to a node when that node needs a reboot but is waiting to acquire the distributed lock (because another node is already rebooting).
+
+The taint effect is `PreferNoSchedule`, which signals to the scheduler that it should avoid placing new pods on this node, but does not hard-block scheduling. This prevents the scheduler from routing fresh workloads onto a node that is about to drain, reducing the number of unnecessary pod evictions when the drain does occur.
+
+Kured removes the taint immediately when:
+- The node no longer needs a reboot.
+- The node is outside its configured reboot time window.
+- The node successfully reboots and uncordons.
+
+```yaml
+command:
+  - /usr/bin/kured
+  - --reboot-sentinel=/sentinel/reboot-required
+  - --prefer-no-schedule-taint=weave.works/kured-node-reboot
+```
+
+<Note>
+  `--prefer-no-schedule-taint` is empty by default and tainting is disabled. You must provide a taint name to enable this behavior. The taint effect is always `PreferNoSchedule` — Kured does not support `NoSchedule` or `NoExecute` effects for this flag.
+</Note>
+
+## Pre- and post-reboot node labels
+
+The `--pre-reboot-node-labels` and `--post-reboot-node-labels` flags let you apply key-value labels to a node at two points in the reboot cycle:
+
+- **Pre-reboot**: labels are applied before the node is cordoned and drained.
+- **Post-reboot**: labels are applied after the node is successfully uncordoned.
+
+Both flags accept a comma-separated list of `key=value` pairs, and you can supply each flag multiple times. The label **keys** in `--pre-reboot-node-labels` and `--post-reboot-node-labels` must match exactly. Kured logs a warning at startup if the key sets differ, since mismatched keys produce unpredictable label state after a reboot.
+
+A common pattern is to use the same label key with different values to indicate the node's maintenance state:
+
+<Tabs>
+  <Tab title="Lifecycle status label">
+    Mark nodes as `draining` before reboot and `ready` after uncordoning:
+
+    ```yaml
+    command:
+      - /usr/bin/kured
+      - --reboot-sentinel=/sentinel/reboot-required
+      - --pre-reboot-node-labels=maintenance-status=draining
+      - --post-reboot-node-labels=maintenance-status=ready
+    ```
+  </Tab>
+  <Tab title="Multiple labels">
+    Apply multiple labels at each lifecycle phase:
+
+    ```yaml
+    command:
+      - /usr/bin/kured
+      - --reboot-sentinel=/sentinel/reboot-required
+      - --pre-reboot-node-labels=maintenance-status=draining,reboot-phase=pre
+      - --post-reboot-node-labels=maintenance-status=ready,reboot-phase=post
+    ```
+  </Tab>
+</Tabs>
+
+## Node annotations
+
+When you pass `--annotate-nodes=true`, Kured adds two annotations to a node when it begins the reboot process:
+
+| Annotation | Description |
+|---|---|
+| `weave.works/kured-reboot-in-progress` | RFC 3339 timestamp set when Kured starts the drain. Deleted after the node successfully reboots and the reboot sentinel is no longer present. |
+| `weave.works/kured-most-recent-reboot-needed` | RFC 3339 timestamp recording when the reboot sentinel was last detected. |
+
+These annotations let other cluster automation (operators, monitoring tools, admission webhooks) detect that a node is undergoing a Kured-managed reboot and react accordingly.
+
+```yaml
+command:
+  - /usr/bin/kured
+  - --reboot-sentinel=/sentinel/reboot-required
+  - --annotate-nodes=true
+```
+
+You can read the annotations directly with `kubectl`:
+
+```bash
+kubectl get node <node-name> -o jsonpath='{.metadata.annotations}' | jq
+```
+
+## Full example
+
+The following DaemonSet command section uses all three mechanisms together:
+
+```yaml
+command:
+  - /usr/bin/kured
+  - --reboot-sentinel=/sentinel/reboot-required
+  - --prefer-no-schedule-taint=weave.works/kured-node-reboot
+  - --pre-reboot-node-labels=maintenance-status=draining
+  - --post-reboot-node-labels=maintenance-status=ready
+  - --annotate-nodes=true
+```
+
+<Note>
+  All three features — the taint, node labels, and node annotations — are independent and optional. You can enable any combination of them, or none at all. Kured performs reboot coordination correctly without any of these flags set.
+</Note>

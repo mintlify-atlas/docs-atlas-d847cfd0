@@ -1,0 +1,111 @@
+---
+title: "Configure the Kured reboot sentinel file or command"
+description: "Configure Kured to watch a sentinel file like /var/run/reboot-required or run a custom command to detect when a node needs rebooting."
+---
+
+Kured supports two ways to detect that a node needs a reboot: watching for a sentinel file to appear on the host filesystem, or running a custom command and checking its exit code. Both modes are controlled by flags on the `kured` binary and can be combined with `--period` to control how frequently Kured checks.
+
+## Sentinel file mode (default)
+
+By default, Kured watches for the file `/var/run/reboot-required`. This file is created automatically on Debian and Ubuntu systems by `unattended-upgrades` or after running `apt upgrade` when a reboot is needed. You can also create it manually to trigger a reboot:
+
+```bash
+sudo touch /var/run/reboot-required
+```
+
+In the default DaemonSet manifest, the host path `/var/run` is mounted as a read-only volume at `/sentinel` inside the container. The `--reboot-sentinel` flag is then set to `/sentinel/reboot-required` to refer to that mount:
+
+```yaml
+volumes:
+  - name: sentinel
+    hostPath:
+      path: /var/run
+      type: Directory
+containers:
+  - name: kured
+    volumeMounts:
+      - mountPath: /sentinel
+        name: sentinel
+        readOnly: true
+    command:
+      - /usr/bin/kured
+      - --reboot-sentinel=/sentinel/reboot-required
+```
+
+<Note>
+  The volume mount translates `/var/run/reboot-required` on the host to `/sentinel/reboot-required` inside the container. If you change the `--reboot-sentinel` path, make sure the corresponding volume mount reflects the new location.
+</Note>
+
+## Sentinel command mode
+
+Instead of watching a file, you can provide a command via `--reboot-sentinel-command`. Kured runs this command on each poll cycle. A zero exit code signals that a reboot is required; any non-zero exit code means no reboot is needed.
+
+Sentinel commands run privileged via `nsenter` into PID 1's mount namespace (the same mechanism used for the reboot command itself). This requires `hostPID: true` and `privileged: true` in the DaemonSet — both are set in the default manifest.
+
+This mode is useful for distributions that do not use a sentinel file, or for custom reboot policies (such as checking whether a particular kernel version is running).
+
+## Configuration
+
+<Tabs>
+  <Tab title="Sentinel file">
+    Configure Kured to watch a custom sentinel file path:
+
+    ```yaml
+    command:
+      - /usr/bin/kured
+      - --reboot-sentinel=/sentinel/reboot-required
+      - --period=1h
+    ```
+
+    The default sentinel path is `/var/run/reboot-required`. When using the standard DaemonSet volume mount, pass `/sentinel/reboot-required`.
+  </Tab>
+  <Tab title="Sentinel command">
+    Configure Kured to run a command to detect whether a reboot is needed:
+
+    ```yaml
+    command:
+      - /usr/bin/kured
+      - --reboot-sentinel-command=/usr/local/bin/check-reboot-needed.sh
+      - --period=5m
+    ```
+
+    The script must exit with code `0` if a reboot is required, or any non-zero code if no reboot is needed.
+
+    Example script:
+
+    ```bash
+    #!/bin/sh
+    # Exit 0 (reboot required) if running kernel differs from installed kernel
+    INSTALLED=$(dpkg-query -f '${Version}' -W linux-image-$(uname -r) 2>/dev/null)
+    CURRENT=$(uname -r)
+    [ -z "$INSTALLED" ] && exit 0
+    exit 1
+    ```
+  </Tab>
+</Tabs>
+
+## Related flags
+
+<ParamField path="--reboot-sentinel" type="string" default="/var/run/reboot-required">
+  Path to the sentinel file. Kured checks for the existence of this file on each poll cycle.
+</ParamField>
+
+<ParamField path="--reboot-sentinel-command" type="string" default="">
+  Command to run to determine whether a reboot is needed. Zero exit code = reboot required. When set, this takes precedence over `--reboot-sentinel`.
+</ParamField>
+
+<ParamField path="--period" type="duration" default="1h">
+  How often Kured polls the sentinel file or runs the sentinel command. Accepts Go duration strings: `30s`, `5m`, `1h`.
+</ParamField>
+
+<ParamField path="--reboot-command" type="string" default="/bin/systemctl reboot">
+  Command to execute when a reboot is required (used when `--reboot-method=command`).
+</ParamField>
+
+<ParamField path="--reboot-method" type="string" default="command">
+  Method for triggering the reboot. Accepted values: `command` (runs `--reboot-command`) or `signal` (sends `--reboot-signal` to PID 1).
+</ParamField>
+
+<ParamField path="--reboot-signal" type="integer" default="39">
+  Signal to send when triggering a reboot via signal. Defaults to `SIGRTMIN+5` (signal 39).
+</ParamField>

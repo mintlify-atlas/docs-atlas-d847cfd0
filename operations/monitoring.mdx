@@ -1,0 +1,161 @@
+---
+title: "Monitor Kured reboot status with Prometheus metrics"
+description: "Kured exposes a Prometheus metrics endpoint on port 8080. Scrape kured_reboot_required per node to alert when reboots are pending or overdue."
+---
+
+Kured exposes a Prometheus-compatible metrics endpoint that lets you track reboot status across all nodes in your cluster. The endpoint is available at `http://<pod-ip>:8080/metrics` on every Kured pod, and the DaemonSet manifest declares the port as a named container port called `metrics`.
+
+## Metrics endpoint configuration
+
+| Flag | Default | Description |
+|---|---|---|
+| `--metrics-host` | `""` | Host address for the metrics HTTP listener. Empty string binds to all interfaces. |
+| `--metrics-port` | `8080` | Port for the metrics HTTP listener. |
+
+The DaemonSet in `kured-ds.yaml` exposes this port by default:
+
+```yaml
+ports:
+  - containerPort: 8080
+    name: metrics
+```
+
+## The `kured_reboot_required` gauge
+
+Kured publishes one gauge metric:
+
+```
+kured_reboot_required{node="<node-name>"} <0|1>
+```
+
+Each Kured pod reports the reboot status for its own node. The gauge is updated approximately every minute.
+
+| Value | Meaning |
+|---|---|
+| `1` | The reboot sentinel is present — this node needs a reboot. |
+| `0` | No reboot sentinel detected — this node does not need a reboot. |
+
+## Prometheus scrape configuration
+
+<Tabs>
+  <Tab title="ServiceMonitor (Prometheus Operator)">
+    If you use the Prometheus Operator, create a `ServiceMonitor` that targets Kured pods:
+
+    ```yaml
+    apiVersion: monitoring.coreos.com/v1
+    kind: ServiceMonitor
+    metadata:
+      name: kured
+      namespace: kube-system
+      labels:
+        app: kured
+    spec:
+      selector:
+        matchLabels:
+          name: kured
+      endpoints:
+        - port: metrics
+          interval: 60s
+          path: /metrics
+    ```
+
+    You also need a `Service` that selects Kured pods and exposes the metrics port:
+
+    ```yaml
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: kured
+      namespace: kube-system
+      labels:
+        name: kured
+    spec:
+      selector:
+        name: kured
+      ports:
+        - name: metrics
+          port: 8080
+          targetPort: metrics
+    ```
+  </Tab>
+  <Tab title="Static scrape config">
+    For a standalone Prometheus installation, add a scrape job to your `prometheus.yml`:
+
+    ```yaml
+    scrape_configs:
+      - job_name: kured
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names:
+                - kube-system
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_name]
+            action: keep
+            regex: kured
+          - source_labels: [__meta_kubernetes_pod_container_port_name]
+            action: keep
+            regex: metrics
+    ```
+  </Tab>
+</Tabs>
+
+## Alerting rules
+
+Add these rules to your Prometheus configuration to alert when nodes have been waiting for a reboot for an extended period:
+
+```yaml
+groups:
+  - name: kured
+    rules:
+      - alert: KuredNodeRebootRequired
+        expr: kured_reboot_required > 0
+        for: 24h
+        labels:
+          severity: warning
+        annotations:
+          summary: "Node {{ $labels.node }} has needed a reboot for over 24 hours"
+          description: >
+            The node {{ $labels.node }} has had a pending reboot for more than 24 hours.
+            Check whether Kured is running and whether any reboot blockers are active.
+
+      - alert: KuredNodeRebootRequiredCritical
+        expr: kured_reboot_required > 0
+        for: 72h
+        labels:
+          severity: critical
+        annotations:
+          summary: "Node {{ $labels.node }} has needed a reboot for over 72 hours"
+          description: >
+            The node {{ $labels.node }} has had a pending reboot for more than 72 hours.
+            Manual investigation may be required.
+```
+
+## Viewing Kured logs
+
+Kured logs each reboot event and any blocking conditions. Use `kubectl` to stream logs from all Kured pods at once:
+
+```bash
+kubectl logs daemonset/kured -n kube-system --follow
+```
+
+To view logs from a specific node's Kured pod:
+
+```bash
+kubectl logs -n kube-system -l name=kured --field-selector spec.nodeName=<node-name>
+```
+
+## Log format
+
+By default, Kured writes logs in plain text. Pass `--log-format=json` to emit structured JSON logs, which are easier to parse with log aggregation tools like Loki or Elasticsearch:
+
+```yaml
+command:
+  - /usr/bin/kured
+  - --reboot-sentinel=/sentinel/reboot-required
+  - --log-format=json
+```
+
+<Tip>
+  If you use Grafana, the `kured_reboot_required` metric is straightforward to visualize with a table panel grouped by `node` label — a value of `1` for any node indicates a pending reboot.
+</Tip>

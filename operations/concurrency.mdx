@@ -1,0 +1,94 @@
+---
+title: "Control how many Kubernetes nodes reboot simultaneously"
+description: "Configure the --concurrency flag to allow multiple nodes to reboot in parallel while maintaining cluster stability and workload availability."
+---
+
+By default, Kured reboots one node at a time. This is the safest setting for most clusters: it ensures your workloads always have enough healthy nodes to run on. For large clusters where sequential reboots would take too long, you can increase the `--concurrency` value to allow multiple nodes to reboot in parallel.
+
+## How the distributed lock works
+
+Kured uses a distributed lock stored as a JSON annotation on the DaemonSet object itself. Before rebooting, each Kured instance tries to acquire this lock. The annotation tracks which node(s) currently hold the lock, the timestamp of acquisition, and metadata about the node's schedulability state.
+
+The lock annotation key defaults to `weave.works/kured-node-lock` and is set on the DaemonSet named `kured` in the `kube-system` namespace. The `--concurrency` flag controls how many nodes may hold the lock simultaneously.
+
+When `--concurrency=2`, up to two nodes can be in the drain/reboot/uncordon phase at the same time. All other nodes wait until a lock slot becomes available.
+
+## Lock configuration flags
+
+| Flag | Default | Description |
+|---|---|---|
+| `--concurrency` | `1` | Maximum number of nodes that may reboot concurrently. |
+| `--lock-annotation` | `weave.works/kured-node-lock` | Annotation key used to store the lock on the DaemonSet. |
+| `--lock-ttl` | `0` (disabled) | Automatically expire the lock after this duration. Useful when a node fails to come back after reboot. |
+| `--lock-release-delay` | `0` (disabled) | Wait this long after the node reboots before releasing the lock. Gives the node time to stabilize before the next node starts. |
+| `--ds-namespace` | `kube-system` | Namespace of the DaemonSet that holds the lock annotation. |
+| `--ds-name` | `kured` | Name of the DaemonSet that holds the lock annotation. |
+
+<Note>
+  `--ds-namespace` and `--ds-name` must match the namespace and name of the actual Kured DaemonSet in your cluster. If they do not match, Kured cannot read or write the lock and will fail to coordinate reboots.
+</Note>
+
+## Configuring lock TTL and release delay
+
+**`--lock-ttl`** protects against a node that acquires the lock and then never comes back (for example, due to a hardware failure during reboot). Without a TTL, the lock stays held indefinitely and blocks all other nodes from rebooting. Setting `--lock-ttl=60m` means the lock automatically expires after 60 minutes, allowing another node to proceed.
+
+**`--lock-release-delay`** gives a rebooted node time to fully re-join the cluster before the next node starts draining. After the node comes back online and uncordons, Kured waits for the configured duration before releasing the lock. This is useful when nodes take time to pass readiness checks or warm up caches after a reboot.
+
+## Example: parallel reboots with safety guards
+
+<Tabs>
+  <Tab title="Two concurrent reboots">
+    Allow two nodes to reboot simultaneously, with a 60-minute lock TTL and a 30-minute stabilization delay:
+
+    ```yaml
+    command:
+      - /usr/bin/kured
+      - --reboot-sentinel=/sentinel/reboot-required
+      - --concurrency=2
+      - --lock-ttl=60m
+      - --lock-release-delay=30m
+    ```
+  </Tab>
+  <Tab title="Default single-node">
+    The default configuration — one node at a time, no TTL, no release delay:
+
+    ```yaml
+    command:
+      - /usr/bin/kured
+      - --reboot-sentinel=/sentinel/reboot-required
+      - --concurrency=1
+      - --ds-namespace=kube-system
+      - --ds-name=kured
+      - --lock-annotation=weave.works/kured-node-lock
+    ```
+  </Tab>
+  <Tab title="Custom DaemonSet name">
+    If you deploy Kured with a non-default name or namespace, set those flags explicitly:
+
+    ```yaml
+    command:
+      - /usr/bin/kured
+      - --reboot-sentinel=/sentinel/reboot-required
+      - --concurrency=3
+      - --lock-ttl=90m
+      - --lock-release-delay=15m
+      - --ds-namespace=node-management
+      - --ds-name=kured-production
+      - --lock-annotation=weave.works/kured-node-lock
+    ```
+  </Tab>
+</Tabs>
+
+## When to increase concurrency
+
+Increasing concurrency is most useful in large clusters (100+ nodes) where sequential reboots would span many hours. For example, with `--period=1h` and 50 nodes needing reboots, sequential reboots would take at least 50 hours. With `--concurrency=5`, that reduces to roughly 10 hours.
+
+Consider increasing concurrency when:
+
+- Your cluster has enough capacity to absorb multiple simultaneous node outages.
+- You use pod disruption budgets to protect critical workloads.
+- Your reboot time window is limited and sequential reboots would not complete in time.
+
+<Warning>
+  Setting concurrency too high relative to cluster size can cause workload disruption. If `--concurrency` equals the number of nodes in a node pool, all nodes in that pool could drain simultaneously, leaving workloads with no healthy nodes to reschedule onto. As a rule of thumb, keep concurrency below 20–25% of your total node count, and always test with a non-production cluster first.
+</Warning>

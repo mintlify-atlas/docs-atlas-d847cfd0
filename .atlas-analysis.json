@@ -1,0 +1,93 @@
+{
+  "projectType": "infrastructure",
+  "projectName": "Kured",
+  "projectDescription": "Kured (KUbernetes REboot Daemon) is a Kubernetes DaemonSet that safely automates node reboots when indicated by the OS package manager, coordinating drains, locks, and notifications across the cluster.",
+  "theme": "aspen",
+  "primaryColor": "#e7d182",
+  "lightColor": "#948771",
+  "darkColor": "#040404",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "installation",
+              "quickstart"
+            ]
+          },
+          {
+            "group": "Configuration",
+            "pages": [
+              "configuration/flags",
+              "configuration/reboot-sentinel",
+              "configuration/time-windows",
+              "configuration/notifications"
+            ]
+          },
+          {
+            "group": "Operations",
+            "pages": [
+              "operations/blocking-reboots",
+              "operations/concurrency",
+              "operations/node-labels-taints",
+              "operations/monitoring"
+            ]
+          },
+          {
+            "group": "Development",
+            "pages": [
+              "development/contributing",
+              "development/testing",
+              "development/releasing"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Watches for OS reboot sentinel file (/var/run/reboot-required) or custom sentinel command",
+    "Distributed lock via Kubernetes DaemonSet annotation to ensure only one node reboots at a time",
+    "Configurable reboot time windows (days of week, start/end times, timezone)",
+    "Cordon and drain nodes before reboot, uncordon after successful restart",
+    "Block reboots based on active Prometheus alerts or presence of specific pods",
+    "Supports concurrency for parallel node reboots",
+    "Notifications via Slack or any shoutrrr-compatible webhook",
+    "Prometheus metrics endpoint (kured_reboot_required gauge)",
+    "Node annotations and labels for lifecycle tracking",
+    "Prefer-no-schedule taint management during pending reboots"
+  ],
+  "publicApiSurface": [
+    "--reboot-sentinel (flag): path to sentinel file triggering reboot",
+    "--reboot-sentinel-command (flag): command whose zero exit triggers reboot",
+    "--reboot-command (flag): command to execute when rebooting",
+    "--reboot-method (flag): reboot method (command or signal)",
+    "--reboot-signal (flag): signal to send for reboot",
+    "--period (flag): how often to check sentinel",
+    "--reboot-days / --start-time / --end-time / --time-zone (flags): reboot schedule",
+    "--concurrency (flag): number of nodes to reboot simultaneously",
+    "--lock-annotation (flag): Kubernetes annotation used for distributed lock",
+    "--lock-ttl (flag): expiry duration for lock annotation",
+    "--lock-release-delay (flag): delay before releasing the lock post-reboot",
+    "--prometheus-url (flag): Prometheus URL for alert-based blocking",
+    "--alert-filter-regexp (flag): regexp to filter/ignore specific alerts",
+    "--blocking-pod-selector (flag): label selectors for pods that block reboots",
+    "--notify-url (flag): shoutrrr-compatible URL for notifications",
+    "--prefer-no-schedule-taint (flag): taint applied while reboot is pending",
+    "--annotate-nodes (flag): enable reboot lifecycle annotations on nodes",
+    "--pre-reboot-node-labels / --post-reboot-node-labels (flags): labels applied before/after reboot",
+    "--drain-grace-period / --drain-timeout / --drain-delay (flags): drain behavior tuning",
+    "--force-reboot (flag): reboot even if drain fails",
+    "KURED_* environment variables: all flags settable via env var with KURED_ prefix",
+    "kured_reboot_required (Prometheus gauge): indicates if node requires reboot",
+    "blockers.RebootBlocker (interface): implement custom reboot blockers",
+    "reboot.Rebooter (interface): implement custom reboot strategies",
+    "pkg/daemonsetlock: distributed lock management via DaemonSet annotations",
+    "pkg/timewindow: configurable time window scheduling for reboots",
+    "pkg/checkers: sentinel-based reboot requirement checking"
+  ]
+}

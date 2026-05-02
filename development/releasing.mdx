@@ -1,0 +1,112 @@
+---
+title: "Publish a new Kured release: manifests, tags, and Helm"
+description: "Step-by-step process for a Kured release: update manifests, create the combined YAML, tag the commit, draft the GitHub release, and update the Helm chart."
+---
+
+Kured releases follow [semantic versioning](https://semver.org/). New features require a minor version bump (for example, `1.6.x` → `1.7.0`); bug fixes and patches require a patch bump (for example, `1.6.0` → `1.6.1`). This page walks through the full release process from manifest update to Helm chart publication.
+
+<Warning>
+  If the release includes any user-facing changes — such as new flags — you need two separate PRs: one against [kubereboot/kured](https://github.com/kubereboot/kured) for the code change, and one against [kubereboot/charts](https://github.com/kubereboot/charts) to expose the feature in the Helm chart. The charts PR should bump `appVersion` to the next minor version so it is ready when the release is tagged.
+</Warning>
+
+## Release process
+
+<Steps>
+  <Step title="Check the latest Kubernetes patch version">
+    Before releasing, verify that the manifests and dependencies reference the latest patch version for every supported Kubernetes minor version. If a new minor version needs to be picked up, follow the [Updating k8s support](https://github.com/kubereboot/kured/blob/main/CONTRIBUTING.md#updating-k8s-support) steps in `CONTRIBUTING.md` first.
+  </Step>
+
+  <Step title="Update the manifests with the new version">
+    Set the `VERSION` environment variable and run the `manifest` make target. This updates the image reference in `kured-ds.yaml` and `kured-ds-signal.yaml` to point to the new tagged image:
+
+    ```bash
+    export VERSION=1.20.0
+    make DH_ORG="kubereboot" VERSION="${VERSION}" manifest
+    ```
+  </Step>
+
+  <Step title="Create the combined manifest">
+    Generate the single-file combined manifest that users can apply directly:
+
+    ```bash
+    export VERSION=1.20.0
+    export MANIFEST="kured-${VERSION}-combined.yaml"
+    make DH_ORG="kubereboot" VERSION="${VERSION}" manifest
+    cat kured-rbac.yaml > "${MANIFEST}"
+    cat kured-ds.yaml >> "${MANIFEST}"
+    ```
+
+    This produces `kured-1.20.0-combined.yaml` containing both the RBAC rules and the DaemonSet spec.
+  </Step>
+
+  <Step title="Commit the manifest update">
+    Commit the updated manifests. The commit message should make it clear this is a version bump, for example:
+
+    ```bash
+    git add kured-ds.yaml kured-ds-signal.yaml
+    git commit -s -m "Update manifests for v1.20.0"
+    ```
+  </Step>
+
+  <Step title="Tag the commit">
+    Tag the manifest-update commit with the release version. You can do this locally or via the GitHub web interface:
+
+    ```bash
+    git tag v1.20.0
+    git push origin v1.20.0
+    ```
+
+    Pushing the tag triggers the GitHub Actions workflow, which uses [GoReleaser](https://github.com/kubereboot/kured/blob/main/.goreleaser.yml) to build binaries and push the container image to `ghcr.io/kubereboot/kured:1.20.0`.
+
+    GoReleaser builds for the following targets:
+
+    | OS | Architectures |
+    |----|---------------|
+    | `linux` | `amd64`, `arm64`, `arm` (v6, v7), `386` |
+  </Step>
+
+  <Step title="Draft the GitHub release">
+    Go to the [Releases page](https://github.com/kubereboot/kured/releases) on GitHub and draft a new release:
+
+    1. Select the tag you just pushed.
+    2. Set the release name to `Kured <version>` (for example, `Kured 1.20.0`).
+    3. Click **Generate release notes** to auto-populate the PR list.
+    4. Edit the generated text to describe what's new and noteworthy, list the key PRs that landed, and give a shout-out to all contributors.
+    5. Note the Kubernetes versions this release was tested on.
+  </Step>
+
+  <Step title="Upload the combined manifest as a release asset">
+    Before publishing, upload the `kured-${VERSION}-combined.yaml` file you created earlier as a release asset. Users apply this file directly when installing Kured without Helm.
+
+    Click **Publish release** and mark it as the latest release.
+  </Step>
+
+  <Step title="Update the Helm chart">
+    Open a pull request against [kubereboot/charts](https://github.com/kubereboot/charts) to bump the chart. Update [`charts/kured/Chart.yaml`](https://github.com/kubereboot/charts/blob/main/charts/kured/Chart.yaml) with:
+
+    - `version` — bumped according to semver for the chart changes
+    - `appVersion` — set to the new Kured version (for example, `1.20.0`)
+
+    Reference: [example charts bump commit](https://github.com/kubereboot/charts/commit/e0191d91c21db8338be8cbe56f8991a557048110).
+  </Step>
+
+  <Step title="Update the compatibility matrix">
+    Update the compatibility matrix in the [installation documentation](https://kured.dev/docs/installation/) to include the new release and the Kubernetes versions it supports.
+  </Step>
+</Steps>
+
+## Container image
+
+The release image is published to the GitHub Container Registry:
+
+```
+ghcr.io/kubereboot/kured:<version>
+```
+
+For example:
+
+```
+ghcr.io/kubereboot/kured:1.20.0
+```
+
+The image is built with GoReleaser using `CGO_ENABLED=0` and `-trimpath` for reproducible, statically linked binaries. The build configuration is in [`.goreleaser.yml`](https://github.com/kubereboot/kured/blob/main/.goreleaser.yml).

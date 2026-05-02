@@ -1,81 +1,100 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
-icon: 'rocket'
+title: "Quickstart: deploy Kured and trigger your first reboot"
+description: "Deploy Kured to a Kubernetes cluster, verify the DaemonSet is healthy, and trigger your first coordinated drain-reboot-uncordon sequence in under 10 minutes."
 ---
 
-## Get started in three steps
+This page walks you through deploying Kured on a Kubernetes cluster, confirming the DaemonSet is healthy, triggering a test reboot via the sentinel file, and watching Kured coordinate the drain-reboot-uncordon sequence in real time.
 
-Get your documentation site running locally and make your first customization.
+## Deploy and trigger your first reboot
 
-### Step 1: Set up your local environment
+<Steps>
+  <Step title="Apply the RBAC and DaemonSet manifests">
+    Set the version you want to install, then apply the combined release manifest. This creates the ServiceAccount, RBAC resources, and the Kured DaemonSet in one step.
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+    ```bash
+    export KURED_VERSION=1.21.0
+    kubectl apply -f "https://github.com/kubereboot/kured/releases/download/${KURED_VERSION}/kured-${KURED_VERSION}-combined.yaml"
+    ```
 
-### Step 2: Deploy your changes
+    You should see output like:
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+    ```text
+    serviceaccount/kured created
+    clusterrole.rbac.authorization.k8s.io/kured created
+    clusterrolebinding.rbac.authorization.k8s.io/kured created
+    role.rbac.authorization.k8s.io/kured created
+    rolebinding.rbac.authorization.k8s.io/kured created
+    daemonset.apps/kured created
+    ```
+  </Step>
+  <Step title="Verify the pods are running">
+    Confirm that a Kured pod has been scheduled and is running on every node in your cluster:
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+    ```bash
+    kubectl get daemonset kured -n kube-system
+    ```
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+    Expected output (for a 3-node cluster):
 
-### Step 3: Go live
+    ```text
+    NAME    DESIRED   CURRENT   READY   UP-TO-DATE   AVAILABLE   NODE SELECTOR   AGE
+    kured   3         3         3       3            3           <none>          30s
+    ```
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+    All pods must show as `READY` before proceeding.
+
+    <Tip>
+      You can also check individual pod status with `kubectl get pods -n kube-system -l name=kured`.
+    </Tip>
+  </Step>
+  <Step title="Trigger a test reboot on a node">
+    SSH into any node in your cluster and create the reboot sentinel file. Kured watches for this file's presence and will initiate a reboot on the next check interval (default: 60 minutes).
+
+    ```bash
+    sudo touch /var/run/reboot-required
+    ```
+
+    <Note>
+      Kured checks for the sentinel file on its configured `--period` (default `1h`). To see results quickly in a test environment, redeploy Kured with `--period=1m` added to the command arguments in the DaemonSet manifest.
+    </Note>
+  </Step>
+  <Step title="Watch Kured drain and reboot the node">
+    Follow the Kured logs to see the full drain-reboot-uncordon sequence:
+
+    ```bash
+    kubectl logs daemonset/kured -n kube-system -f
+    ```
+
+    When Kured detects the sentinel file and acquires the lock, you will see log lines similar to:
+
+    ```text
+    time="..." level=info msg="Reboot required"
+    time="..." level=info msg="Acquired reboot lock"
+    time="..." level=info msg="Draining node worker-1"
+    time="..." level=info msg="Triggering reboot for node worker-1"
+    time="..." level=info msg="Waiting for reboot"
+    ```
+
+    After the node comes back online and Kured uncordons it:
+
+    ```text
+    time="..." level=info msg="Uncordoning node worker-1"
+    time="..." level=info msg="Released reboot lock"
+    ```
+
+    You can also watch node status in a separate terminal:
+
+    ```bash
+    kubectl get nodes -w
+    ```
+  </Step>
+</Steps>
 
 ## Next steps
 
-Now that you have your docs running, explore these key features:
+Now that Kured is running and you have seen it coordinate a reboot, explore the configuration options to tune behavior for your environment:
 
-<CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
-</CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>
+- [Configuration flags](/configuration/flags) — full reference for all `--period`, `--start-time`, `--reboot-days`, and other flags
+- [Blocking reboots](/operations/blocking-reboots) — use Prometheus alerts or pod selectors to defer reboots during critical periods
+- [Time windows](/configuration/time-windows) — restrict reboots to maintenance windows
+- [Notifications](/configuration/notifications) — send Slack or webhook notifications on drain, reboot, and uncordon events

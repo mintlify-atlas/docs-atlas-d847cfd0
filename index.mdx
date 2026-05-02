@@ -1,133 +1,66 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
-icon: 'star'
+title: "Kured: automated safe node reboots for Kubernetes clusters"
+description: "Kured automates safe node reboots in Kubernetes clusters, coordinating drains, distributed locks, and notifications when the OS signals a reboot is needed."
 ---
 
-## Setting up
+Kured (KUbernetes REboot Daemon) is a Kubernetes DaemonSet that watches for OS-level reboot signals and performs safe, coordinated node reboots across your cluster. It ensures only one node reboots at a time, gracefully drains workloads before rebooting, and uncordons nodes afterward — keeping your cluster healthy with zero manual intervention.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Installation" icon="rocket" href="/installation">
+    Deploy Kured to your cluster using kubectl manifests or Helm in minutes.
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Quickstart" icon="play" href="/quickstart">
+    Get Kured running and trigger your first coordinated node reboot.
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Configuration flags" icon="sliders" href="/configuration/flags">
+    Explore all command-line flags and environment variables Kured supports.
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="Blocking reboots" icon="shield" href="/operations/blocking-reboots">
+    Prevent reboots during active Prometheus alerts or when specific pods are running.
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## How Kured works
 
-Everything you need to create world-class documentation.
+Kured runs as a DaemonSet pod on every node in your cluster. Each instance watches for a reboot sentinel — either a file like `/var/run/reboot-required` (common on Debian/Ubuntu systems after `apt upgrade`) or the successful exit of a custom command. When a reboot is needed, the pod:
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+1. Acquires a cluster-wide lock stored as an annotation on the DaemonSet
+2. Cordons and drains the node to safely evict workloads
+3. Triggers the reboot via a system command or signal
+4. Releases the lock after the node comes back online and uncordons it
 
-## Make your content agent ready
-
-Make your docs work for humans and AI agents alike.
-
-<Columns cols={2}>
-  <Card
-    title="Prompt component"
-    icon="robot"
-    href="/agent-ready/prompt"
-  >
-    Embed shareable AI prompts readers can copy or open in Cursor.
+<CardGroup cols={2}>
+  <Card title="Reboot sentinel" icon="file-check" href="/configuration/reboot-sentinel">
+    Configure what triggers a reboot: sentinel file or custom command.
   </Card>
-  <Card
-    title="Visibility"
-    icon="eye"
-    href="/agent-ready/visibility"
-  >
-    Show different content to humans and agents reading your docs.
+  <Card title="Time windows" icon="clock" href="/configuration/time-windows">
+    Restrict reboots to specific days and times to match your maintenance windows.
   </Card>
-  <Card
-    title="Contextual menu"
-    icon="bolt"
-    href="/agent-ready/contextual"
-  >
-    Give readers one-click access to Claude, ChatGPT, Cursor, and more.
+  <Card title="Notifications" icon="bell" href="/configuration/notifications">
+    Send Slack or webhook alerts when nodes drain, reboot, and uncordon.
   </Card>
-  <Card
-    title="AI coding tools"
-    icon="wand-magic-sparkles"
-    href="/ai-tools/claude-code"
-  >
-    Set up Claude Code, Cursor, or Windsurf with Mintlify's skill.
+  <Card title="Monitoring" icon="chart-bar" href="/operations/monitoring">
+    Scrape the built-in Prometheus metrics endpoint to track reboot status.
   </Card>
-</Columns>
+</CardGroup>
 
-## Need inspiration?
+## Key features
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+<Steps>
+  <Step title="Watches for OS reboot signals">
+    Kured monitors `/var/run/reboot-required` (Debian/Ubuntu) or any custom sentinel file or command you specify. No changes to the OS are required.
+  </Step>
+  <Step title="Coordinates reboots cluster-wide">
+    A distributed lock stored in the DaemonSet annotation ensures only one node reboots at a time, preventing cascading availability issues.
+  </Step>
+  <Step title="Gracefully drains workloads">
+    Before rebooting, Kured cordons the node and drains all pods using kubectl-compatible drain logic, respecting pod disruption budgets and grace periods.
+  </Step>
+  <Step title="Restores the node automatically">
+    After the node comes back online, Kured uncordons it and releases the cluster lock so the next node can proceed.
+  </Step>
+</Steps>
+
+<Note>
+  Kured is a [Cloud Native Computing Foundation (CNCF)](https://cncf.io/) Sandbox project, used in production Kubernetes environments worldwide.
+</Note>

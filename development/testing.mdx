@@ -1,0 +1,126 @@
+---
+title: "Run Kured unit tests, linting, and end-to-end tests"
+description: "Run Kured's unit tests with make test, lint with golangci-lint, and replicate the full CI matrix locally using kind or minikube for end-to-end validation."
+---
+
+Kured has several layers of testing: static analysis, unit tests, and end-to-end tests that run the full daemonset on real Kubernetes clusters. All of these run automatically on every pull request. This page explains how to run each layer locally before you submit a PR.
+
+## Linting
+
+Kured uses [`golangci-lint`](https://golangci-lint.run/) for Go code and `shellcheck` for shell scripts. Run both with:
+
+```bash
+make lint
+```
+
+This command runs `shellcheck` on all `.sh` files in the repository, then runs `golangci-lint` against all Go packages. Fix any reported issues before opening a PR.
+
+## Unit tests
+
+Run the short Go tests with:
+
+```bash
+make test
+```
+
+`make test` first runs the linter, then executes `go test -test.short ./...` and writes results to `test.json`. These tests are fast and cover core package logic without requiring a cluster.
+
+## Functional testing
+
+For functional testing you need a running Kubernetes cluster. The team uses minikube or kind, but testing on your own cluster is also encouraged and helps catch issues that CI may miss.
+
+<Note>
+  `make e2e-test` is the recommended approach for validating changes before submitting a PR. It mirrors the exact CI process and tests against all supported Kubernetes versions.
+</Note>
+
+<Tabs>
+  <Tab title="Your own cluster">
+    Deploy Kured on your existing cluster with a short `--period` so you see results immediately. Then trigger the reboot sentinel on a node:
+
+    ```bash
+    sudo touch /var/run/reboot-required
+    ```
+
+    Watch the Kured logs for the `Commanding reboot` message. Testing on a real cluster helps catch integration issues that kind and minikube may not surface.
+  </Tab>
+
+  <Tab title="minikube">
+    Start minikube, build and load the image, apply the manifests, and trigger a reboot:
+
+    ```bash
+    # Start minikube
+    minikube start --driver=kvm2 --kubernetes-version <k8s-release>
+
+    # Build the kured image and publish it into the minikube registry
+    make image minikube-publish
+
+    # Edit kured-ds.yaml to point to the new image and set a short --period
+    # Then apply the manifests
+    minikube kubectl -- apply -f kured-rbac.yaml
+    minikube kubectl -- apply -f kured-ds.yaml
+    minikube kubectl -- logs daemonset.apps/kured -n kube-system -f
+    ```
+
+    In a separate terminal, SSH into the minikube node and create the sentinel:
+
+    ```bash
+    minikube ssh
+    sudo touch /var/run/reboot-required
+    ```
+
+    Watch for the `Commanding reboot` message and for minikube to go down.
+
+    <Warning>
+      There is a known minikube issue ([kubernetes/minikube#2874](https://github.com/kubernetes/minikube/issues/2874)) where minikube does not restart automatically after the node reboots. Start minikube again manually to verify that the lock is released.
+    </Warning>
+  </Tab>
+
+  <Tab title="kind (manual)">
+    Create a kind cluster using one of the pre-defined cluster configurations, then use the helper scripts to trigger and observe a coordinated reboot:
+
+    ```bash
+    # Create a kind cluster for a specific k8s version
+    kind create cluster --config .github/kind-cluster-<k8s-version>.yaml
+
+    # Create reboot sentinel files on the pre-defined kind nodes
+    ./tests/kind/create-reboot-sentinels.sh
+
+    # Follow the coordinated reboot and verify it completes
+    ./tests/kind/follow-coordinated-reboot.sh
+    ```
+
+    Replace `<k8s-version>` with `previous`, `current`, or `next` to match one of the version configs in `.github/`.
+  </Tab>
+
+  <Tab title="kind (automated)">
+    Use `make e2e-test` to run the full automated end-to-end suite. This target builds a `kured:dev` image, generates dev manifests, creates kind clusters, and runs all Go tests in parallel:
+
+    ```bash
+    make e2e-test
+    ```
+
+    You can narrow the run or extend the timeout using the `ARGS` variable:
+
+    ```bash
+    # Run only TestE2EWithSignal for the "current" k8s version
+    make e2e-test ARGS="-run ^TestE2EWithSignal/current"
+
+    # Run all tests with an extended timeout for slower machines
+    make e2e-test ARGS="-timeout 1200s"
+    ```
+  </Tab>
+</Tabs>
+
+## CI matrix
+
+The GitHub Actions CI tests against three Kubernetes minor versions on every PR and tagged release:
+
+| Version slot | Description |
+|---|---|
+| `previous` | One minor version behind the current default |
+| `current` | The current default supported minor version |
+| `next` | The upcoming minor version |
+
+The kind node images for each slot are declared in `.github/kind-cluster-previous.yaml`, `.github/kind-cluster-current.yaml`, and `.github/kind-cluster-next.yaml`. When Kubernetes releases a new minor version, the project rotates these files forward.
+
+All workflow definitions live in [`.github/workflows/`](https://github.com/kubereboot/kured/tree/main/.github/workflows). Review these files to understand the full CI pipeline, including the periodic jobs that run independently of PRs.
